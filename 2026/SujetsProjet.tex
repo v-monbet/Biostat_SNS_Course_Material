@@ -1,0 +1,241 @@
+\documentclass[11pt,a4paper]{article}
+
+% --- Encodage et langue ---
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[french]{babel}
+
+% --- Mise en page et typographie ---
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{parskip}
+\usepackage{enumitem}
+\usepackage{booktabs}
+\usepackage{hyperref}
+
+% --- Couleurs et encadrés ---
+\usepackage[dvipsnames]{xcolor}
+\usepackage{tcolorbox}
+\tcbuselibrary{skins, breakable}
+
+\definecolor{primary}{HTML}{1B4F72}
+\definecolor{secondary}{HTML}{2874A6}
+\definecolor{lightgray}{HTML}{F4F6F7}
+\definecolor{codebg}{HTML}{F8F9F9}
+
+% --- Configuration du code R ---
+\usepackage{listings}
+\lstset{
+  language=R,
+  basicstyle=\ttfamily\footnotesize,
+  backgroundcolor=\color{codebg},
+  frame=single,
+  rulecolor=\color{gray!40},
+  keywordstyle=\color{primary}\bfseries,
+  commentstyle=\color{OliveGreen}\itshape,
+  stringstyle=\color{BrickRed},
+  showstringspaces=false,
+  breaklines=true,
+  columns=fullflexible,
+  inputencoding=utf8,
+  extendedchars=true,
+  literate={é}{{\'e}}1 {è}{{\`e}}1 {à}{{\`a}}1 {ê}{{\^e}}1 {ô}{{\^o}}1 {î}{{\^i}}1 {ç}{{\c{c}}}1
+}
+
+% --- Style des boîtes de sujets ---
+\newtcolorbox{sujetbox}[2][]{
+  enhanced,
+  breakable,
+  colback=white,
+  colframe=primary,
+  fonttitle=\bfseries,
+  title={#2},
+  #1
+}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=primary,
+  urlcolor=secondary
+}
+
+% --- En-tête du document ---
+\title{\textbf{Projet de Modèles Statistiques en Santé} \\
+\Large Modélisation de variables catégorielles sur les données NHANES}
+\author{Master SNS - 2026}
+\date{}
+
+\begin{document}
+
+\maketitle
+
+\section{Objectifs et consignes générales}
+
+L'objectif de ce projet est de mener une étude épidémiologique complète à partir des données réelles de l'enquête nationale américaine \textbf{NHANES} (\textit{National Health and Nutrition Examination Survey}). Vous êtes libres de choisir votre problématique de santé publique, à condition que la variable réponse $Y$ soit catégorielle à $K \ge 3$ modalités et modélisée par une \textbf{régression logistique multinomiale} (nominale) ou \textbf{ordinale}.
+
+\subsection{Attentes méthodologiques}
+Votre rapport et votre code reproductible (format Rmarkdown ou quatro) devront comporter les étapes suivantes :
+\begin{enumerate}[label=\textbf{\arabic*.}]
+    \item \textbf{Formulation de la question clinique :} Justification de la variable réponse $Y$, des variables explicatives d'intérêt et des facteurs de confusion (âge, sexe, niveau socio-économique, etc.).
+    \item \textbf{Préparation et nettoyage des données :} Extraction via le package \texttt{nhanesA}, gestion des valeurs manquantes et des filtres conditionnels (\textit{skip patterns}), recodage des facteurs.
+    \item \textbf{Statistiques descriptives :} Description de l'échantillon étudié (tableau récapitulatif stratifié selon les modalités de $Y$).
+    \item \textbf{Modélisation statistique :}
+    \begin{itemize}
+        \item \emph{Cas nominal :} Estimation par régression logistique multinomiale (\texttt{nnet::multinom} ou \texttt{VGAM::vglm}), interprétation des \textit{Relative Risk Ratios} (RRR).
+        \item \emph{Cas ordinal :} Estimation par modèle à cotes proportionnelles (\texttt{MASS::polr} ou \texttt{ordinal::clm}), test de l'hypothèse de proportionnalité des cotes (test de Brant ou rapport de vraisemblance) et recours éventuel à un modèle à cotes proportionnelles partielles.
+    \end{itemize}
+    \item \textbf{Prise en compte du plan de sondage (optionel mais recommandé) :} NHANES repose sur un plan d'échantillonnage complexe stratifié à plusieurs degrés. Vous pourrez comparer vos résultats non pondérés avec une analyse pondérée à l'aide du package \texttt{survey} (\texttt{svydesign}) ou, à défaut, discuter l'impact des poids d'échantillonnage (\texttt{WTMEC2YR}).
+\end{enumerate}
+
+---
+
+\section{Préparation des données NHANES sous R}
+
+Les données NHANES sont organisées en tables thématiques reliées par un identifiant unique par participant : \texttt{SEQN}. Le script ci-dessous (adapté de R. W. Nahhas) illustre l'importation automatique des tables du cycle 2017--2018 (suffixe \texttt{\_J}) ou du cycle pré-pandémique 2017--2020 (préfixe \texttt{P\_}), leur fusion et le recodage de variables classiques.
+
+\begin{lstlisting}[caption={Exemple de pipeline R pour l'importation et le nettoyage des données NHANES}]
+# Installation des packages necessaires (a executer une seule fois)
+# install.packages(c("tidyverse", "nhanesA", "MASS", "nnet", "VGAM", "survey"))
+library(tidyverse)
+library(nhanesA)
+
+
+# 1. IMPORTATION DES TABLES (Cycle 2017-2018 : suffixe _J)
+# Note : cleanse_numeric = TRUE convertit automatiquement les codes "Refused/Don't know" en NA
+demo <- nhanes("DEMO_J", cleanse_numeric = TRUE) %>%
+  dplyr::select(SEQN, WTINT2YR, WTMEC2YR, SDMVPSU, SDMVSTRA, RIAGENDR, RIDAGEYR, RIDRETH3, DMDEDUC2)
+
+bmx  <- nhanes("BMX_J", cleanse_numeric = TRUE) %>%
+  dplyr::select(SEQN, BMXWT, BMXHT, BMXBMI, BMXWAIST)
+
+dpq  <- nhanes("DPQ_J", cleanse_numeric = TRUE) %>%
+  dplyr::select(SEQN, DPQ010:DPQ090)
+
+slq  <- nhanes("SLQ_J", cleanse_numeric = TRUE) %>%
+  dplyr::select(SEQN, SLD012, SLQ050)
+
+smq  <- nhanes("SMQ_J", cleanse_numeric = TRUE) %>%
+  dplyr::select(SEQN, SMQ020, SMQ040)
+
+# 2. FUSION DES TABLES PAR IDENTIFIANT UNIQUE (SEQN)
+# On conserve la base demographique comme table de reference (left_join)
+nhanes_raw <- list(demo, bmx, dpq, slq, smq) %>%
+  reduce(left_join, by = "SEQN")
+
+# 3. NETTOYAGE, RECODAGE ET CREATION DE VARIABLES DERIVEES
+nhanes_clean <- nhanes_raw %>%
+  # Filtrer sur la population adulte (>= 20 ans) examinee
+  filter(RIDAGEYR >= 20, !is.na(WTMEC2YR), WTMEC2YR > 0) %>%
+  mutate(
+    # Recodage des variables sociodemographiques
+    sexe = factor(RIAGENDR),
+    education = factor(DMDEDUC2,
+                       levels = c("Less than 9th grade",
+                                  "9-11th grade (Includes 12th grade with no diploma)",
+                                  "High school graduate/GED or equivalent",
+                                  "Some college or AA degree",
+                                  "College graduate or above"),
+                       labels = c("< 9e annee", "9-11e annee", "Lycee/GED", "Universite (1-3 ans)", "Diplome sup.")),
+    
+    # Exemple 1 : Construction du score de depression PHQ-9 (items codes de 0 a 3)
+    across(DPQ010:DPQ090, ~ ifelse(as.numeric(.) - 1 > 3, NA, as.numeric(.) - 1)),
+    phq9_score = rowSums(across(DPQ010:DPQ090)),
+    phq9_cat = cut(phq9_score,
+                   breaks = c(-1, 4, 9, 14, 19, 27),
+                   labels = c("Minimal", "Leger", "Modere", "Moderement severe", "Severe"),
+                   ordered_result = TRUE),
+    
+    # Exemple 2 : Categorisation de l'IMC selon les seuils OMS
+    imc_cat = case_when(
+      BMXBMI < 18.5 ~ "Insuffisance ponderale",
+      BMXBMI < 25.0 ~ "Poids normal",
+      BMXBMI < 30.0 ~ "Surpoids",
+      BMXBMI >= 30.0 ~ "Obesite"
+    ),
+    imc_cat = relevel(factor(imc_cat), ref = "Poids normal"),
+    
+    # Exemple 3 : Gestion d'un "skip pattern" sur le tabagisme
+    # Si SMQ020 == "No" (< 100 cigarettes dans la vie), SMQ040 est NA -> on impute "Non-fumeur"
+    statut_tabac = case_when(
+      SMQ020 == "No" ~ "Jamais fume",
+      SMQ020 == "Yes" & SMQ040 == "Not at all" ~ "Ancien fumeur",
+      SMQ020 == "Yes" & SMQ040 %in% c("Every day", "Some days") ~ "Fumeur actif"
+    ),
+    statut_tabac = factor(statut_tabac, levels = c("Jamais fume", "Ancien fumeur", "Fumeur actif"))
+  )
+
+# Apercu de la base finale
+dim(nhanes_clean)
+summary(nhanes_clean %>% dim(nhanes_clean)
+summary(nhanes_clean %>% dplyr::select(RIDAGEYR, sexe, phq9_cat, imc_cat, 
+                                       statut_tabac))
+\end{lstlisting}
+
+\begin{tcolorbox}[colback=white, colframe=secondary, title=\textbf{Point de vigilance : les \textit{Skip Patterns} dans NHANES}]
+Dans les questionnaires NHANES, certaines questions ne sont posées que si le participant a répondu "Oui" à une question filtre précédente (par exemple, la fréquence de consommation d'alcool \texttt{ALQ130} n'est posée que si \texttt{ALQ111 == "Yes"}). Si vous ne traitez pas ces filtres, les non-consommateurs apparaîtront à tort comme données manquantes (\texttt{NA}). Vérifiez toujours le \textit{codebook} officiel du CDC (\url{https://cdc.gov}) pour chaque table utilisée.
+\end{tcolorbox}
+
+---
+
+\section{Propositions de sujets d'étude}
+
+Vous pouvez choisir l'un des sujets ci-dessous ou proposer votre propre thématique à partir du catalogue des variables NHANES.
+
+\subsection{Études utilisant la Régression Logistique Multinomiale Nominale}
+
+\begin{sujetbox}{Sujet 1 : Vapotage, tabagisme classique et double usage chez les jeunes adultes}
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Référence bibliographique :} \\
+    - Creamer, M. R., Wang, T. W., Babb, S., et al. (2019). Tobacco Product Use and Cessation Indicators Among Adults — United States, 2018. MMWR Morb Mortal Wkly Rep, 68(45), 1013–1019. \\
+    -  Obisesan, O. H., Mirbolouk, M., Osei, A. D., et al. (2019). Association Between e-Cigarette Use and Depression in the Behavioral Risk Factor Surveillance System, 2016–2017. JAMA Network Open, 2(12), e1916800. \\
+  -  Spears, C. A., Jones, D. M., Weaver, S. R., Pechacek, T. F., \& Eriksen, M. P. (2019). Electronic nicotine delivery system (ENDS) use in relation to mental health conditions, past-month serious psychological distress, and cigarette smoking status, 2017. Addiction, 114(2), 315–325.
+    \item \textbf{Méthode :} Régression logistique multinomiale à 4 catégories (\textit{Non-usager} [réf.], \textit{Vapoteur exclusif}, \textit{Fumeur exclusif}, \textit{Double usager}) en fonction de l'âge, du genre, du niveau d'éducation et du score de détresse psychologique (PHQ-9).
+    \item \textbf{Tables \texttt{nhanesA} correspondantes :} \texttt{P\_DEMO}, \texttt{P\_SMQ}, \texttt{P\_DPQ} (ou cycles \texttt{SMQ\_J}, \texttt{DPQ\_J}).
+\end{itemize}
+\end{sujetbox}
+
+\begin{sujetbox}{Sujet 2 : Statut pondéral (insuffisance pondérale, surpoids, obésité) et temps d'écran / sédentarité}
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Référence bibliographique :}  \\
+    - Maher, C. A., Mire, E., Harrington, D. M., Staiano, A. E., \& Katzmarzyk, P. T. (2013). The independent and combined associations of physical activity and sedentary behavior with obesity in adults: NHANES 2003–06. Obesity, 21(12), E730–E737. \\
+    - Yang, L., Cao, C., Kantor, E. D., Nguyen, L. H., Zheng, X., Park, Y., Giovannucci, E. L., Matthews, C. E., Colditz, G. A., \& Cao, Y. (2019). Trends in Sedentary Behavior Among the US Population, 2001–2016. JAMA, 321(16), 1587–1597. 
+\item \textbf{Méthode :} Régression logistique multinomiale sur les catégories d'IMC de l'OMS (\textit{Poids normal} [réf.], \textit{Insuffisance pondérale}, \textit{Surpoids}, \textit{Obésité}) expliquées par les heures de sédentarité/écran (\texttt{PAD680}), le niveau d'activité physique (\texttt{PAQ}) et l'apport calorique (\texttt{DR1TOT}).
+\item \textbf{Tables \texttt{nhanesA} correspondantes :} \texttt{P\_DEMO}, \texttt{P\_BMX} (variable \texttt{BMXBMI}), \texttt{P\_PAQ}, \texttt{P\_DR1TOT}.
+\end{itemize}
+\end{sujetbox}
+\begin{sujetbox}{Sujet 3 : Habitudes alimentaires (fast-food ou boissons sucrées) et santé mentale}
+\begin{itemize}[leftmargin=*]
+\item \textbf{Référence bibliographique :} \\
+- Zheng, L., Sun, J., Yu, X., \& Zhang, D. (2020). Ultra-Processed Food Is Positively Associated with Depressive Symptoms Among United States Adults. Frontiers in Nutrition, 7, 600449.\\
+- Zhang, L., Sun, H., Liu, Z., Yang, J., \& Liu, Y. (2024). Association between dietary sugar intake and depression in US adults: a cross-sectional study using data from the National Health and Nutrition Examination Survey 2011–2018. BMC Psychiatry, 24, 110. \\
+- Liu, Z., et al. (2023). Total sugar intake is associated with higher prevalence of depressive symptoms in obese adults. Frontiers in Public Health, 10, 1069162.
+\item \textbf{Méthode :} Régression multinomiale croisant les profils de consommation alimentaire (fréquence de fast-food ou apports en sucres ajoutés) et les catégories de symptômes dépressifs (\textit{Aucun}, \textit{Léger}, \textit{Modéré à sévère}).
+\item \textbf{Tables \texttt{nhanesA} correspondantes :} \texttt{P\_DEMO}, \texttt{P\_DBQ} (\textit{Diet Behavior \& Nutrition}), \texttt{P\_DR1TOT}, \texttt{P\_DPQ}.
+\end{itemize}
+\end{sujetbox}
+\subsection{Études utilisant la Régression Logistique Ordinale (Cotes Proportionnelles)}
+\begin{sujetbox}{Sujet 4 : Sévérité de la dépression (score PHQ-9 catégorisé) et troubles du sommeil}
+\begin{itemize}[leftmargin=*]
+\item \textbf{Référence bibliographique :} Dong, L., Xie, Y., \& Zou, X. (2022), \textit{« Association between sleep duration and depression in US adults: A cross-sectional study »}, Journal of Affective Disorders, 296, 183--188.
+\item \textbf{Méthode :} Le score clinique PHQ-9 (0 à 27) est regroupé selon les seuils cliniques standards en 4 ou 5 niveaux ordonnés (\textit{Minimal} 0--4, \textit{Léger} 5--9, \textit{Modéré} 10--14, \textit{Modérément sévère} 15--19, \textit{Sévère} $\ge 20$), modélisés par régression logistique ordinale en fonction de la durée de sommeil (\texttt{SLD012}) et des troubles du sommeil (\texttt{SLQ050}), avec vérification de l'hypothèse de proportionnalité des cotes.
+\item \textbf{Tables \texttt{nhanesA} correspondantes :} \texttt{P\_DEMO}, \texttt{P\_SLQ}, \texttt{P\_DPQ}.
+\end{itemize}
+\end{sujetbox}
+\begin{sujetbox}{Sujet 5 : Auto-évaluation de l'état de santé général (\textit{Self-Rated Health}) et activité physique / sommeil}
+\begin{itemize}[leftmargin=*]
+\item \textbf{Référence bibliographique :} \\
+-Tsai, J., Ford, E. S., Li, C., Zhao, G., \& Balluz, L. S. (2010). Physical activity and optimal self-rated health of adults with and without diabetes. BMC Public Health, 10, 365.\\
+- Loprinzi, P. D. (2015). Joint associations of objectively-measured physical activity and sedentary behavior with health-related quality of life among U.S. adults. Preventive Medicine Reports, 2, 959–961.
+\item \textbf{Méthode :} La variable \texttt{HSD010} (\textit{« Would you say your health in general is... »}) est une échelle ordinale native à 5 modalités (\textit{Excellent}, \textit{Very good}, \textit{Good}, \textit{Fair}, \textit{Poor}). Elle constitue le cas d'école classique de régression logistique ordinale (\texttt{polr} / \texttt{vglm}) sur NHANES, souvent utilisée pour illustrer la violation des cotes proportionnelles sur certaines covariables (comme l'âge ou le revenu).
+\item \textbf{Tables \texttt{nhanesA} correspondantes :} \texttt{P\_DEMO}, \texttt{P\_HSQ} (variable \texttt{HSD010}), \texttt{P\_PAQ}, \texttt{P\_SLQ}.
+\end{itemize}
+\end{sujetbox}
+\begin{sujetbox}{Sujet 6 : Sévérité de la stéatose hépatique (NAFLD / fibrose par FibroScan) et métabolisme}
+\begin{itemize}[leftmargin=*]
+\item \textbf{Référence bibliographique :} Ciardullo, S., \& Perseghin, G. (2021), \textit{« Statins use is associated with lower prevalence of advanced liver fibrosis in patients with type 2 diabetes »}, Metabolism / Liver International (cycles récents NHANES incluant l'élastographie hépatique \texttt{LUX}).
+\item \textbf{Méthode :} Régression logistique ordinale sur les stades de fibrose hépatique ordonnés (\textit{F0--F1}, \textit{F2}, \textit{F3}, \textit{F4}, construits à partir de la mesure de rigidité hépatique médiane \texttt{LUXSMED}) en fonction des traitements et biomarqueurs métaboliques (HbA1c, IMC, diabète).
+\item \textbf{Tables \texttt{nhanesA} correspondantes :} \texttt{P\_DEMO}, \texttt{P\_LUX} (ou \texttt{LUX\_J}), \texttt{P\_GHB} (HbA1c), \texttt{P\_RXQ\_RX} (médicaments).
+\end{itemize}
+\end{sujetbox}
+\end{document}
